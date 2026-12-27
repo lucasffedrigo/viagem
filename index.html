@@ -48,7 +48,8 @@
 <dialog id="dGasto"><form id="fGasto" novalidate>
   <div class="linha"><button type="button" class="texto" data-fechar>Cancelar</button><b id="tGasto">Novo gasto</b><button type="button" id="apagar" class="texto perigo">Apagar</button></div>
   <label>Valor<input id="valor" inputmode="numeric" autocomplete="off" placeholder="R$ 0,00"></label>
-  <label>O que foi?<input id="item" maxlength="200" autocomplete="off" placeholder="Mercado, gasolina, jantar"></label>
+  <label>O que foi?<input id="item" maxlength="200" autocomplete="off" placeholder="Digite ou escolha abaixo"></label>
+  <div id="tags" role="group" aria-label="Sugestões para o que foi"></div>
   <fieldset><legend>Quem pagou?</legend><div id="quem" class="opcoes"></div></fieldset>
   <label class="botao" id="rFoto"><span id="tFoto">Adicionar foto</span><input id="foto" type="file" accept="image/*"></label>
   <img id="previa" alt="Foto do gasto" hidden>

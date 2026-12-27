@@ -263,6 +263,19 @@ function opcoes(caixa, atual, aoEscolher) {
 }
 function escolherEu() { opcoes($("eus"), +localStorage.eu, (id) => { localStorage.eu = id; $("dEu").close(); }); mostrar($("dEu")); }
 
+// A tag preenche o campo. Se já houver texto digitado, ela entra na frente: "Mercado: gelo".
+const TAGS = ["Mercado", "Bebida", "Comida", "Transporte", "Passeio", "Hospedagem", "Farmácia", "Lembrança"];
+const separar = (t) => { const tag = TAGS.find((x) => t === x || t.startsWith(x + ":")); return [tag, (tag ? t.slice(tag.length + 1) : t).trim()]; };
+function desenharTags() {
+  const [atual] = separar($("item").value.trim());
+  for (const b of $("tags").children) b.setAttribute("aria-pressed", b.textContent === atual);
+}
+$("tags").append(...TAGS.map((t) => { const b = el("button", "", t); b.type = "button"; b.onclick = () => {
+  const [atual, resto] = separar($("item").value.trim());
+  $("item").value = (t === atual ? resto : resto ? `${t}: ${resto}` : t).slice(0, 200); $("eGasto").textContent = ""; desenharTags();
+}; return b; }));
+$("item").oninput = desenharTags;
+
 let editando = null, quem = 0, centavos = 0, novaFoto = null, lendoFoto = 0;
 const marcarQuem = (id) => { quem = id; opcoes($("quem"), id, marcarQuem); };
 const previa = (jpeg) => { $("previa").hidden = !jpeg; if (jpeg) $("previa").src = "data:image/jpeg;base64," + jpeg; else $("previa").removeAttribute("src"); };
@@ -271,7 +284,7 @@ async function abrirGasto(g) {
   $("fGasto").reset(); previa(null); $("eGasto").textContent = ""; $("salvar").disabled = false;
   $("tGasto").textContent = g ? "Editar gasto" : "Novo gasto"; $("apagar").style.visibility = g ? "" : "hidden";
   $("apagar").textContent = "Apagar";
-  $("valor").value = g ? reais(g.centavos) : ""; $("item").value = g ? g.item : ""; $("dia").value = g ? g.dia : hoje();
+  $("valor").value = g ? reais(g.centavos) : ""; $("item").value = g ? g.item : ""; desenharTags(); $("dia").value = g ? g.dia : hoje();
   $("tFoto").textContent = g && g.tem_foto ? "Trocar foto" : "Adicionar foto";
   marcarQuem(g ? g.pago_por : +localStorage.eu); mostrar($("dGasto")); if (!g) $("valor").focus();
   if (g && g.tem_foto) {
@@ -313,7 +326,7 @@ async function gravar(g) {
 }
 $("fGasto").onsubmit = async (ev) => {
   ev.preventDefault(); if ($("salvar").disabled) return;
-  const item = $("item").value.trim(), erro = !centavos ? "Coloque o valor." : !item ? "Escreva o que foi." : !quem ? "Escolha quem pagou." : !$("dia").value ? "Escolha o dia." : "";
+  const item = $("item").value.trim(), erro = !centavos ? "Coloque o valor." : !item ? "Escreva o que foi ou escolha uma opção." : !quem ? "Escolha quem pagou." : !$("dia").value ? "Escolha o dia." : "";
   $("eGasto").textContent = erro; if (erro) return;
   $("salvar").disabled = true;
   try {
