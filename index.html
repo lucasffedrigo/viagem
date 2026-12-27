@@ -3,29 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Viagem</title>
+<title>Ilha do Mel</title>
 <!-- Sem manifest de propósito: assim o iPhone salva o endereço completo, com o código, no ícone. -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Viagem">
+<meta name="apple-mobile-web-app-title" content="Ilha do Mel">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6b93b" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#0a2233" media="(prefers-color-scheme:dark)">
 <link rel="apple-touch-icon" href="icone.png">
 <link rel="icon" href="icone.png">
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
-<main id="principal" hidden>
+<main id="principal" data-aba="gastos" hidden>
   <header>
-    <div class="linha"><span>Total da viagem</span><button id="abrirAjustes" class="texto">Ajustes</button></div>
-    <strong id="total"></strong>
-    <p id="acerto"></p>
-    <div id="porPessoa"></div>
+    <!-- Farol das Conchas, com a trilha que sobe o morro. À noite ele acende. -->
+    <svg id="cena" viewBox="0 0 400 150" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
+      <circle class="sol" cx="96" cy="112" r="34"/>
+      <path class="facho" d="M291 39-500-62V96z"/>
+      <path class="longe" d="M-500 150v-22c160-34 330 26 500 0 40-20 74-22 112-8s70 8 98 14v16z"/>
+      <path class="morro" d="M150 150c38-8 62-52 96-70 22-11 66-13 90 2 26 16 40 40 64 46v22z"/>
+      <path class="trilha" d="M214 150c26-10 54-14 50-28s22-16 27-37"/>
+      <path class="torre" d="M284 82l3-36h10l3 36z"/><path class="lanterna" d="M287 34h10v10h-10z"/><path class="cupula" d="M285 34c1-8 13-8 14 0zM283 44h18v3h-18z"/>
+    </svg>
+    <div id="mar">
+      <div class="linha"><h1 id="titulo">Ilha do Mel</h1><button id="abrirAjustes" class="texto">Ajustes</button></div>
+      <strong id="total"></strong>
+      <button id="acerto" hidden></button>
+    </div>
   </header>
   <p id="estado" role="status"></p>
-  <section id="lista"></section>
-  <div id="barra"><button id="novo" class="forte">Lançar gasto</button></div>
+  <section id="lista" data-de="gastos"></section>
+  <section id="divisao" data-de="acerto"></section>
+  <section id="grafico" data-de="grafico"></section>
+  <div id="barra">
+    <button id="novo" class="forte">Lançar gasto</button>
+    <nav aria-label="Telas"><button data-ir="gastos">Gastos</button><button data-ir="acerto">Acerto</button><button data-ir="grafico">Gráfico</button></nav>
+  </div>
 </main>
 
 <dialog id="dGasto"><form id="fGasto" novalidate>

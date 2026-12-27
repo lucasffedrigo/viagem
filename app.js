@@ -52,7 +52,7 @@ async function enviar(tabela, chave, linha) {
   });
   if (r.length !== 1 || r[0][chave] !== linha[chave]) throw new Error("nuvem não confirmou");
 }
-const limpo = ({ id, item, centavos, pago_por, dia, criado_em, apagado, tem_foto }) => ({ id, item, centavos, pago_por, dia, criado_em, apagado, tem_foto });
+const limpo = ({ id, item, centavos, pago_por, dia, criado_em, apagado, tem_foto, para = null }) => ({ id, item, centavos, pago_por, dia, criado_em, apagado, tem_foto, para });
 
 let rodando = null, denovo = false, situacao = "ok", ultima = null;
 function sincronizar() {
@@ -100,27 +100,133 @@ async function umaVez() {
 }
 
 // ---------- tela ----------
-let pessoas = [], gastos = [];
+let pessoas = [], gastos = [], acertos = [];
 const nome = (id) => (pessoas.find((p) => p.id === id) || {}).nome || "?";
+const somar = (l) => l.reduce((s, g) => s + g.centavos, 0);
+const casalDe = (id) => pessoas.find((p) => p.id === id).casal;
+const nomesCasal = (id) => pessoas.filter((p) => p.casal === casalDe(id)).map((p) => p.nome).join(" e ");
+
+// ---------- divisão ----------
+// Tudo em centavos inteiros. A sobra da divisão vai alternando entre os casais, para a soma bater sempre.
+function contas() {
+  if (pessoas.length < 4) return null;
+  const total = somar(gastos), base = Math.floor(total / 4), sobra = total % 4;
+  return pessoas.map((p) => {
+    const pagou = somar(gastos.filter((g) => g.pago_por === p.id)), parte = base + ([1, 3, 2, 4].indexOf(p.id) < sobra ? 1 : 0);
+    const mandou = somar(acertos.filter((g) => g.pago_por === p.id)), recebeu = somar(acertos.filter((g) => g.para === p.id));
+    return { id: p.id, casal: p.casal, pagou, parte, mandou, recebeu, saldo: pagou - parte + mandou - recebeu };
+  });
+}
+// Menor número de transferências: primeiro quem se resolve com um Pix exato, depois os maiores valores.
+function porPessoa(c) {
+  const s = c.map(({ id, saldo }) => ({ id, saldo })), r = [];
+  const passar = (d, q) => { const v = Math.min(-d.saldo, q.saldo); r.push({ de: d.id, para: q.id, centavos: v }); d.saldo += v; q.saldo -= v; };
+  for (const d of s) if (d.saldo < 0) { const q = s.find((x) => x.saldo === -d.saldo); if (q) passar(d, q); }
+  for (;;) { s.sort((a, b) => a.saldo - b.saldo); if (!(s[0].saldo < 0)) return r; passar(s[0], s[s.length - 1]); }
+}
+// Um Pix só: do casal que deve para o outro, entre quem mais deve e quem mais tem a receber.
+function porCasal(c) {
+  const v = c.filter((x) => x.casal === 1).reduce((s, x) => s + x.saldo, 0); if (!v) return [];
+  const o = [...c].sort((a, b) => a.saldo - b.saldo), deve = v < 0 ? 1 : 2;
+  return [{ de: o.find((x) => x.casal === deve).id, para: o.reverse().find((x) => x.casal !== deve).id, centavos: Math.abs(v) }];
+}
+let confirmando = "", assinatura = {};
+// Só refaz a tela quando algo mudou, para não atrapalhar quem está tocando nela.
+const mudou = (id, ...x) => { const n = JSON.stringify(x), m = assinatura[id] !== n; assinatura[id] = n; return m; };
+const doisToques = (chave, texto, fn) => {
+  const b = el("button", "botao", confirmando === chave ? "Toque para confirmar" : texto);
+  b.onclick = async () => {
+    if (confirmando !== chave) { confirmando = chave; return desenhar(); }
+    confirmando = ""; b.disabled = true;
+    try { await fn(); } catch (e) { console.error(e); b.disabled = false; b.textContent = "NÃO foi salvo. Tente de novo."; }
+  };
+  return b;
+};
+async function gravarAcerto(g) {
+  await tx("gastos", "readwrite", (t) => { t.objectStore("gastos").put({ ...limpo(g), pendente: versao() }); });
+  await desenhar(); sincronizar();
+}
+function desenharDivisao(c, pendentes) {
+  const modo = localStorage.modo || "casal";
+  if (!mudou("divisao", pessoas, gastos, acertos, modo, confirmando, [...pendentes])) return;
+  if (!c || !gastos.length) return $("divisao").replaceChildren(el("p", "vazio", "Lance o primeiro gasto para ver quem deve para quem."));
+  const partes = [el("h2", "", "Quem manda para quem")], m = el("div", "modo");
+  for (const [k, t] of [["casal", "Por casal"], ["pessoa", "Por pessoa"]]) { const b = el("button", "", t); b.setAttribute("aria-pressed", k === modo); b.onclick = () => { localStorage.modo = k; confirmando = ""; desenhar(); }; m.append(b); }
+  const ts = modo === "casal" ? porCasal(c) : porPessoa(c);
+  partes.push(m, el("p", "nota", modo === "casal" ? "O jeito mais fácil: no máximo um Pix, e cada casal se entende entre si." : "Cada um paga exatamente a sua parte, com o menor número de Pix."));
+  if (!ts.length) partes.push(el("div", "pix", modo === "casal" ? "Os casais estão quites." : "Todo mundo está quite."));
+  for (const t of ts) {
+    const d = el("div", "pix", `${nome(t.de)} manda para ${nome(t.para)}`);
+    d.append(el("b", "", reais(t.centavos)), doisToques(`${t.de}-${t.para}-${t.centavos}`, "Já mandou", () => gravarAcerto({ id: crypto.randomUUID(), item: "Acerto", centavos: t.centavos, pago_por: t.de, para: t.para, dia: hoje(), criado_em: new Date().toISOString(), apagado: false, tem_foto: false })));
+    partes.push(d);
+  }
+  partes.push(el("h2", "", "A conta de cada um"));
+  for (const x of c) {
+    const d = el("div", "pessoa"), e = el("span", "", nome(x.id));
+    e.append(el("small", "", `Pagou ${reais(x.pagou)}`), el("small", "", `Sua parte é ${reais(x.parte)}`));
+    if (x.mandou) e.append(el("small", "", `Já mandou ${reais(x.mandou)}`)); if (x.recebeu) e.append(el("small", "", `Já recebeu ${reais(x.recebeu)}`));
+    d.append(e, el("span", "", !x.saldo ? "Quite" : `${x.saldo > 0 ? "Recebe" : "Deve"} ${reais(Math.abs(x.saldo))}`)); partes.push(d);
+  }
+  if (acertos.length) partes.push(el("h2", "", "Acertos já feitos"));
+  for (const g of acertos) {
+    const d = el("div", "pix", `${nome(g.pago_por)} mandou ${reais(g.centavos)} para ${nome(g.para)}`);
+    if (pendentes.has(g.id)) d.append(el("p", "nota", "Ainda não foi para a nuvem"));
+    d.append(doisToques("x" + g.id, "Desfazer", () => gravarAcerto({ ...g, apagado: true }))); partes.push(d);
+  }
+  $("divisao").replaceChildren(...partes);
+}
+
+// ---------- gráfico ----------
+let diaEscolhido = "";
+const porExtenso = (d) => new Date(d + "T12:00").toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+function desenharGrafico() {
+  if (!mudou("grafico", pessoas, gastos, diaEscolhido)) return;
+  if (!gastos.length) return $("grafico").replaceChildren(el("p", "vazio", "O gráfico aparece depois do primeiro gasto."));
+  const dias = [], ate = gastos[0].dia, soma = {}; for (const g of gastos) soma[g.dia] = (soma[g.dia] || 0) + g.centavos;
+  const d = new Date(gastos[gastos.length - 1].dia + "T12:00Z");
+  // Mostra também os dias sem gasto; se uma data errada esticar demais, fica só com os dias que têm gasto.
+  for (; dias.length <= 60; d.setUTCDate(d.getUTCDate() + 1)) { const k = d.toISOString().slice(0, 10); if (k > ate) break; dias.push(k); }
+  if (dias.length > 60) dias.splice(0, 99, ...Object.keys(soma).sort());
+  const sel = dias.includes(diaEscolhido) ? diaEscolhido : ate, max = Math.max(...Object.values(soma));
+  const caixa = el("div", "dias");
+  for (const k of dias) {
+    const v = soma[k] || 0, b = el("button"), i = el("i"); i.style.height = v ? Math.max(3, v / max * 160) + "px" : "0";
+    b.setAttribute("aria-pressed", k === sel); b.setAttribute("aria-label", `${porExtenso(k)}: ${reais(v)}`); b.append(i, el("span", "", k.slice(8) + "/" + k.slice(5, 7)));
+    b.onclick = () => { diaEscolhido = k; desenhar(); }; caixa.append(b);
+  }
+  const rola = $("grafico").querySelector(".dias"), x = rola ? rola.scrollLeft : 1e6;
+  const partes = [el("h2", "", "Gastos por dia"), el("p", "leitura", `${porExtenso(sel)}: ${reais(soma[sel] || 0)}`), caixa, el("h2", "", "Quem pagou até agora")];
+  const pago = pessoas.map((p) => somar(gastos.filter((g) => g.pago_por === p.id))), mp = Math.max(...pago, 1);
+  pessoas.forEach((p, n) => { const f = el("div", "faixa"), l = el("div"), i = el("i"); l.append(el("span", "", p.nome), el("span", "preco", reais(pago[n]))); i.style.width = pago[n] / mp * 100 + "%"; f.append(l, i); partes.push(f); });
+  const det = el("details"), tab = el("table"), lin = (tag, ...v) => { const r = el("tr"); r.append(...v.map((t) => el(tag, "", t))); tab.append(r); };
+  const velho = $("grafico").querySelector("details"); det.open = !!velho && velho.open;
+  lin("th", "Dia", "No dia", "Acumulado"); let ac = 0; for (const k of dias) if (soma[k]) lin("td", k.slice(8) + "/" + k.slice(5, 7), reais(soma[k]), reais(ac += soma[k]));
+  det.append(el("summary", "", "Ver em tabela"), tab); partes.push(det);
+  $("grafico").replaceChildren(...partes); caixa.scrollLeft = x;
+}
+function irPara(aba) {
+  $("principal").dataset.aba = aba; confirmando = "";
+  $("titulo").textContent = { gastos: "Ilha do Mel", acerto: "Acerto", grafico: "Gráfico" }[aba];
+  document.querySelectorAll("[data-ir]").forEach((b) => b.dataset.ir === aba ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  scrollTo(0, 0); desenhar().then(() => { const d = $("grafico").querySelector(".dias"); if (d && aba === "grafico") d.scrollLeft = 1e6; });
+}
 async function desenhar() {
   pessoas = (await todos("pessoas")).sort((a, b) => a.id - b.id);
   const tudo = await todos("gastos"), fotos = await todos("fotos");
   const pendFoto = new Set(fotos.filter((f) => f.pendente).map((f) => f.gasto_id));
-  gastos = tudo.filter((g) => !g.apagado).sort((a, b) => b.dia.localeCompare(a.dia) || Date.parse(b.criado_em) - Date.parse(a.criado_em));
+  const vivos = tudo.filter((g) => !g.apagado).sort((a, b) => b.dia.localeCompare(a.dia) || Date.parse(b.criado_em) - Date.parse(a.criado_em));
+  gastos = vivos.filter((g) => !g.para); acertos = vivos.filter((g) => g.para);
   const pendentes = new Set([...tudo.filter((g) => g.pendente).map((g) => g.id), ...pendFoto]);
 
-  $("total").textContent = reais(gastos.reduce((s, g) => s + g.centavos, 0));
-  const pago = (id) => gastos.filter((g) => g.pago_por === id).reduce((s, g) => s + g.centavos, 0);
-  $("porPessoa").replaceChildren(...pessoas.map((p) => { const d = el("div"); d.append(el("span", "", p.nome), el("span", "", reais(pago(p.id)))); return d; }));
-  const casal = (c) => pessoas.filter((p) => p.casal === c);
-  const soma = (c) => casal(c).reduce((s, p) => s + pago(p.id), 0), dif = soma(1) - soma(2);
-  const nomes = (c) => casal(c).map((p) => p.nome).join(" e ");
-  const meio = Math.round(Math.abs(dif) / 2);
-  $("acerto").textContent = pessoas.length < 4 || !gastos.length ? "" : !meio ? "Os casais estão quites." : `${nomes(dif > 0 ? 2 : 1)} devem ${reais(meio)} para ${nomes(dif > 0 ? 1 : 2)}`;
+  $("total").textContent = reais(somar(gastos));
+  const c = contas(), [t] = c && porCasal(c) || [];
+  $("acerto").hidden = !c || !gastos.length;
+  $("acerto").textContent = !t ? "Os casais estão quites." : `${nomesCasal(t.de)} devem ${reais(t.centavos)} para ${nomesCasal(t.para)}`;
+  desenharDivisao(c, pendentes); desenharGrafico();
 
   const n = pendentes.size, e = $("estado");
   e.className = n || situacao !== "ok" ? "pendente" : "";
-  const fila = n ? `${n} ${n > 1 ? "gastos ainda estão" : "gasto ainda está"} só neste celular. ` : "";
+  const fila = n ? `${n} ${n > 1 ? "lançamentos ainda estão" : "lançamento ainda está"} só neste celular. ` : "";
   e.textContent = situacao === "codigo" ? fila + "O código da viagem não foi aceito." :
     situacao === "recusa" ? fila + "A nuvem recusou o envio. Avise o Lucas e não apague o app." :
     situacao === "rede" ? fila + (n ? "Abra o app com internet para enviar." : "Sem internet. Você pode lançar normalmente.") :
@@ -234,6 +340,8 @@ $("fCodigo").onsubmit = (ev) => {
   sincronizar().then(() => { $("eCodigo").textContent = situacao === "codigo" ? "Código não aceito." : ""; });
 };
 $("novo").onclick = () => pessoas.length ? abrirGasto() : sincronizar();
+document.querySelectorAll("[data-ir]").forEach((b) => b.onclick = () => irPara(b.dataset.ir));
+$("acerto").onclick = () => irPara("acerto");
 $("abrirAjustes").onclick = () => mostrar($("dAjustes"));
 $("trocarEu").onclick = () => { $("dAjustes").close(); if (pessoas.length) escolherEu(); };
 $("trocarNomes").onclick = () => { $("dAjustes").close(); nomesManuais = true; abrirPessoas(); };
@@ -252,8 +360,10 @@ $("copia").onclick = async () => {
   try { banco = await abrirBanco(); } catch { document.body.textContent = "Este navegador não deixa guardar dados. Abra no Safari, fora da navegação privada."; return; }
   if (codigo) { localStorage.codigo = codigo; if (!lerCodigo(location.hash)) history.replaceState(null, "", "#c=" + codigo); }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  // Versão nova publicada: recarrega sozinho, menos se alguém estiver no meio de um lançamento.
+  if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => { if (!document.querySelector("dialog[open]")) location.reload(); });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.warn);
-  await desenhar(); if (codigo) sincronizar();
+  irPara("gastos"); await desenhar(); if (codigo) sincronizar();
   const volta = () => { if (codigo && document.visibilityState === "visible") sincronizar(); };
   addEventListener("online", volta); document.addEventListener("visibilitychange", volta); setInterval(volta, 20000);
 })();
